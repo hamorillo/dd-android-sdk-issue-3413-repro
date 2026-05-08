@@ -11,6 +11,7 @@
 package com.example.repro
 
 import android.app.Application
+import android.content.Context
 import android.util.Log
 import com.datadog.android.Datadog
 import com.datadog.android.DatadogSite
@@ -22,9 +23,22 @@ import com.datadog.android.trace.Trace
 import com.datadog.android.trace.TraceConfiguration
 
 class ReproApp : Application() {
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        // Earliest reachable JVM-side hook in the application lifecycle. Snapshot
+        // the device's RNG state here, before any framework / SDK init may
+        // perturb it. See RngDiagnostic.kt for what each line means.
+        RngDiagnostic.dump(stage = "attach")
+    }
+
     override fun onCreate() {
         super.onCreate()
         Log.d(TraceSpan.TAG, "=== ReproApp.onCreate START pid=${android.os.Process.myPid()} ===")
+        // Re-snapshot AFTER the framework has fully initialised but BEFORE the
+        // Datadog SDK is brought up, so any state changes we observe here are
+        // from the Android framework rather than from the SDK.
+        RngDiagnostic.dump(stage = "onCreate-pre-sdk")
 
         val configuration = Configuration.Builder(
             clientToken = "FAKE_CLIENT_TOKEN_FOR_LOCAL_REPRO",

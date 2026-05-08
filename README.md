@@ -24,6 +24,31 @@ On every cold start the app generates 7 unparented spans, prints both
 There is no network upload — we only inspect locally-generated trace IDs in
 logcat. The fake client token is enough to satisfy `Datadog.initialize`.
 
+In addition, on every cold start the app prints a small block of
+**RNG diagnostics** (lines tagged with `RNG …`) before any spans are created.
+These help us narrow down which random-number-generation surface is
+producing the deterministic IDs you've been observing. The block is
+emitted twice per launch — once from `Application.attachBaseContext()`
+(earliest reachable point) and once from `Application.onCreate()` before the
+Datadog SDK is initialised — and contains:
+
+- `Build` — device manufacturer, model, fingerprint, Android version, etc.
+- `Providers` — the registered `java.security.Provider` chain (JCA).
+- `TLR.static` — the static `seeder` and `probeGenerator` of
+  `java.util.concurrent.ThreadLocalRandom` (read via reflection).
+- `Thread.before` / `Thread.after` — the per-thread RNG fields on
+  `java.lang.Thread`, before and after `ThreadLocalRandom.current()` runs.
+- `TLR.nextLong` — five raw `ThreadLocalRandom.current().nextLong()` values.
+- `Random()` — five `new java.util.Random().nextLong()` values.
+- `Random(42)` — five `new java.util.Random(42L).nextLong()` values
+  (positive control: must be byte-identical across all runs and devices).
+- `SecureRandom()` and (on API ≥ 26) `SecureRandom.strong` — five
+  `nextLong()` values plus the algorithm/provider names.
+
+Reflection accesses are wrapped in `try/catch`; any block that fails on
+your device is logged as `… exception=<ClassName: message>` and the rest
+continue. None of this requires network access.
+
 ## Requirements
 
 - Android Studio (any recent version) **or** a JDK 17 + Android SDK with
