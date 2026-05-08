@@ -49,6 +49,50 @@ Reflection accesses are wrapped in `try/catch`; any block that fails on
 your device is logged as `… exception=<ClassName: message>` and the rest
 continue. None of this requires network access.
 
+## Workaround: forcing the `SECURE_RANDOM` strategy on 3.9.1
+
+If the diagnostics show that `ThreadLocalRandom` is producing deterministic
+output on your device but `SecureRandom` is healthy, you can opt the SDK
+into the `SECURE_RANDOM` ID-generation strategy. This is what
+[PR #3379](https://github.com/DataDog/dd-sdk-android/pull/3379) makes the
+default — but at the time of writing that PR is on `develop` only and is
+**not** in any released SDK version (3.9.1 included). You can still pick
+up the same behaviour today on 3.9.1 because the strategy itself ships in
+the artifact; it's just gated behind a Kotlin `internal` API.
+
+In `ReproApp.kt`, flip the toggle:
+
+```kotlin
+private const val USE_SECURE_RANDOM_STRATEGY = true
+```
+
+This causes the app to call `setTraceId128BitGenerationEnabled(true)` on the
+tracer builder via reflection. In SDK 3.9.1 that method is implemented as a
+single line that delegates to
+`setCustomIdGenerationStrategy(IdGenerationStrategy.fromName("SECURE_RANDOM", true))`
+(see `DatadogTracerBuilderAdapter.kt:89-90` at the `3.9.1` tag), so the
+result is the same as if `SECURE_RANDOM` were the default. Because the
+function is `internal`, the Kotlin compiler emits it with a mangled name
+suffixed by the module's name; for the published artifact that is
+`…$dd_sdk_android_trace_release`. The reproducer reflects on that mangled
+name explicitly. Failures in the reflection are logged but do not crash
+the app.
+
+Things to be aware of:
+
+- This is a **stop-gap workaround**, not a long-term fix. The recommended
+  end state is to upgrade to a released SDK version that contains PR #3379
+  once it ships.
+- In production apps with R8 / ProGuard enabled, the mangled method name
+  will be obfuscated and the reflection call will fail. Add a `-keep`
+  rule for `com.datadog.android.trace.internal.DatadogTracerBuilderAdapter`
+  (or a more targeted rule on the specific method name) if you apply
+  this workaround in your own app.
+- After flipping the toggle, rebuild (`./gradlew :app:assembleDebug`),
+  reinstall, and re-run `./run-three-launches.sh <tag>`. Pick a different
+  `<tag>` than for the baseline run so you can compare the two side by
+  side.
+
 ## Requirements
 
 - Android Studio (any recent version) **or** a JDK 17 + Android SDK with
